@@ -18,10 +18,14 @@ class HomeTask(Base):
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     @staticmethod
-    def generate_ht_id(session) -> str:
+    async def generate_ht_id(session) -> str:
         today = date.today().strftime("%Y%m%d")
-        from sqlalchemy import func
-        count = session.query(func.count(HomeTask.id)).filter(
-            HomeTask.ht_id.like(f"HT-{today}-%")
-        ).scalar()
-        return f"HT-{today}-{count + 1:03d}"
+        from sqlalchemy import select, func
+        result = await session.execute(
+            select(func.max(HomeTask.ht_id)).where(
+                HomeTask.ht_id.like(f"HT-{today}-%")
+            )
+        )
+        max_id = result.scalar()
+        next_num = (int(max_id.split("-")[-1]) + 1) if max_id else 1
+        return f"HT-{today}-{next_num:03d}"
