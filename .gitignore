@@ -1,1 +1,9 @@
-data/\nchroma_data/\n__pycache__/\n*.pyc\nnode_modules/\ndist/\n.vite/\n.env
+.worktrees/
+data/
+chroma_data/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+.vite/
+.env
