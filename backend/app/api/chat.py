@@ -1,5 +1,4 @@
 import json
-import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,7 +6,7 @@ from sqlalchemy import select
 from app.db.sql import get_session
 from app.models.chat import ChatSession, ChatMessage
 from app.schemas.chat import SessionCreate, SessionResponse, SessionDetail, ChatRequest
-from app.core.rag import retrieve, generate_answer_stream
+from app.core.rag import retrieve
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -69,22 +68,36 @@ async def send_message(
 
     # Retrieve from knowledge base
     context_docs = retrieve(body.message)
-    sources_data = [
-        {"document_name": d["document_name"]}
-        for d in context_docs
-    ]
+    sources_data = [{"document_name": d["document_name"]} for d in context_docs]
 
     async def event_stream():
         full_answer = ""
+        sources_sent = False
         try:
-            # Send thinking event
-            yield f"event: thinking\ndata: {json.dumps({'message': '正在检索知识库...'})}\n\n"
+            yield f"event: thinking\ndata: {json.dumps({'message': '正在分析问题...'})}\n\n"
 
-            # Stream tokens (sync generator wrapped for async)
-            gen = generate_answer_stream(body.message, context_docs, history[:-1])
-            for token in await asyncio.get_event_loop().run_in_executor(None, lambda: list(gen)):
-                full_answer += token
-                yield f"event: token\ndata: {json.dumps({'text': token})}\n\n"
+            from app.core.agent import run_agent_stream
+            async for event in run_agent_stream(body.message, history[:-1], context_docs):
+                evt = event.get("event", "")
+                data = event.get("data", {})
+
+                if evt == "token":
+                    text = data.get("text", "")
+                    full_answer += text
+                    yield f"event: token\ndata: {json.dumps({'text': text})}\n\n"
+
+                elif evt == "tool_call":
+                    tool_name = data.get("tool", "")
+                    yield f"event: tool_call\ndata: {json.dumps({'tool': tool_name})}\n\n"
+
+                elif evt == "tool_result":
+                    yield f"event: tool_result\ndata: {json.dumps({'result': data.get('result', '')})}\n\n"
+
+                elif evt == "done":
+                    if sources_data and not sources_sent:
+                        yield f"event: source\ndata: {json.dumps({'sources': sources_data})}\n\n"
+                        sources_sent = True
+                    yield f"event: done\ndata: {json.dumps({'message': 'complete'})}\n\n"
 
             # Save assistant message
             assistant_msg = ChatMessage(
@@ -95,13 +108,6 @@ async def send_message(
             )
             db.add(assistant_msg)
             await db.commit()
-
-            # Send sources
-            if sources_data:
-                yield f"event: source\ndata: {json.dumps({'sources': sources_data})}\n\n"
-
-            # Send done
-            yield f"event: done\ndata: {json.dumps({'message': 'complete'})}\n\n"
 
         except Exception as e:
             yield f"event: error\ndata: {json.dumps({'message': f'服务暂时不可用: {str(e)}'})}\n\n"
