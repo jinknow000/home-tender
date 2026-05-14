@@ -1,4 +1,5 @@
 import json
+import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,6 +7,7 @@ from sqlalchemy import select
 from app.db.sql import get_session
 from app.models.chat import ChatSession, ChatMessage
 from app.schemas.chat import SessionCreate, SessionResponse, SessionDetail, ChatRequest
+from app.core.rag import retrieve
 from app.core.rag import retrieve
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -29,7 +31,7 @@ async def list_sessions(db: AsyncSession = Depends(get_session)):
 
 
 @router.get("/sessions/{session_id}", response_model=SessionDetail)
-async def get_session(session_id: str, db: AsyncSession = Depends(get_session)):
+async def get_chat_session(session_id: str, db: AsyncSession = Depends(get_session)):
     result = await db.execute(
         select(ChatSession).where(ChatSession.id == session_id)
     )
@@ -66,8 +68,8 @@ async def send_message(
     messages = history_result.scalars().all()
     history = [{"role": m.role, "content": m.content} for m in messages]
 
-    # Retrieve from knowledge base
-    context_docs = retrieve(body.message)
+    # Retrieve from knowledge base (Chromadb is sync, run in thread)
+    context_docs = await asyncio.to_thread(retrieve, body.message)
     sources_data = [{"document_name": d["document_name"]} for d in context_docs]
 
     async def event_stream():

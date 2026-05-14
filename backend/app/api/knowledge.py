@@ -1,4 +1,5 @@
 import os
+import asyncio
 import tempfile
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from app.core.rag import process_document, list_documents, delete_document, SUPPORTED_EXTENSIONS
@@ -23,7 +24,7 @@ async def upload_document(file: UploadFile = File(...)):
         tmp_path = tmp.name
 
     try:
-        result = process_document(tmp_path, file.filename or "unknown")
+        result = await asyncio.to_thread(process_document, tmp_path, file.filename or "unknown")
         return UploadResponse(
             document_id=result["document_id"],
             document_name=result["document_name"],
@@ -38,7 +39,7 @@ async def upload_document(file: UploadFile = File(...)):
 
 @router.get("/documents", response_model=list[DocumentResponse])
 async def get_documents():
-    docs = list_documents()
+    docs = await asyncio.to_thread(list_documents)
     return [
         DocumentResponse(
             id=d["id"],
@@ -52,7 +53,7 @@ async def get_documents():
 @router.delete("/documents/{document_id}")
 async def remove_document(document_id: str):
     try:
-        delete_document(document_id)
+        await asyncio.to_thread(delete_document, document_id)
         return {"message": "文档已删除"}
     except Exception as e:
         raise HTTPException(500, f"删除失败: {str(e)}")

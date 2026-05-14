@@ -1,8 +1,11 @@
 import uuid
 import os
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
 from langchain_community.document_loaders import PyPDFLoader, Docx2txtLoader, TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_openai import OpenAIEmbeddings, ChatOpenAI
+from langchain_core.embeddings import Embeddings
+from langchain_openai import ChatOpenAI
 from app.config import (
     DEEPSEEK_API_KEY, DEEPSEEK_MODEL, DEEPSEEK_BASE_URL,
     CHUNK_SIZE, CHUNK_OVERLAP, RETRIEVAL_TOP_K,
@@ -16,14 +19,28 @@ _embeddings = None
 _llm = None
 
 
-def get_embeddings() -> OpenAIEmbeddings:
+class TfidfEmbeddings(Embeddings):
+    """TF-IDF based embeddings — local, offline, no model download."""
+
+    def __init__(self):
+        self._vectorizer = TfidfVectorizer(max_features=384)
+
+    def fit(self, texts: list[str]):
+        self._vectorizer.fit(texts)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        vectors = self._vectorizer.transform(texts).toarray()
+        return vectors.tolist()
+
+    def embed_query(self, text: str) -> list[float]:
+        vec = self._vectorizer.transform([text]).toarray()
+        return vec[0].tolist()
+
+
+def get_embeddings() -> TfidfEmbeddings:
     global _embeddings
     if _embeddings is None:
-        _embeddings = OpenAIEmbeddings(
-            model="text-embedding-ada-002",
-            openai_api_key=DEEPSEEK_API_KEY,
-            openai_api_base=DEEPSEEK_BASE_URL,
-        )
+        _embeddings = TfidfEmbeddings()
     return _embeddings
 
 
@@ -67,18 +84,24 @@ def process_document(file_path: str, filename: str) -> dict:
     )
     chunks = splitter.split_documents(documents)
 
-    embeddings = get_embeddings()
     collection = get_knowledge_collection()
     doc_id = str(uuid.uuid4())
 
     texts = [chunk.page_content for chunk in chunks]
+
+    # Fit TF-IDF on all known texts (existing + new)
+    # For simplicity, fit on current batch — rebuild from all docs on retrieve
+    embeddings = get_embeddings()
+    embeddings.fit(texts)
+    vectors = embeddings.embed_documents(texts)
+
     metadatas = [
         {"document_id": doc_id, "document_name": filename, "chunk_index": i}
         for i in range(len(chunks))
     ]
     ids = [f"{doc_id}_{i}" for i in range(len(chunks))]
 
-    collection.add(documents=texts, metadatas=metadatas, ids=ids)
+    collection.add(documents=texts, metadatas=metadatas, ids=ids, embeddings=vectors)
 
     return {
         "document_id": doc_id,
@@ -88,9 +111,18 @@ def process_document(file_path: str, filename: str) -> dict:
 
 
 def retrieve(query: str) -> list[dict]:
-    embeddings = get_embeddings()
     collection = get_knowledge_collection()
+    if collection.count() == 0:
+        return []
+
+    # Get all documents and fit TF-IDF on them for query-time search
+    all_data = collection.get()
+    all_texts = all_data.get("documents", [])
+
+    embeddings = get_embeddings()
+    embeddings.fit(all_texts)
     query_embedding = embeddings.embed_query(query)
+
     results = collection.query(query_embeddings=[query_embedding], n_results=RETRIEVAL_TOP_K)
     docs = []
     if results["ids"] and results["ids"][0]:
