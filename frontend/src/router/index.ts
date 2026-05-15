@@ -1,24 +1,15 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHashHistory } from 'vue-router'
+import ChatView from '../views/ChatView.vue'
+import TaskView from '../views/TaskView.vue'
+import KnowledgeView from '../views/KnowledgeView.vue'
 
 const routes = [
-  {
-    path: '/',
-    name: 'chat',
-    component: () => import('../views/ChatView.vue'),
-  },
-  {
-    path: '/tasks',
-    name: 'tasks',
-    component: () => import('../views/TaskView.vue'),
-  },
-  {
-    path: '/knowledge',
-    name: 'knowledge',
-    component: () => import('../views/KnowledgeView.vue'),
-  },
+  { path: '/', name: 'chat', component: ChatView },
+  { path: '/tasks', name: 'tasks', component: TaskView },
+  { path: '/knowledge', name: 'knowledge', component: KnowledgeView },
 ]
 
 export default createRouter({
-  history: createWebHistory(),
+  history: createWebHashHistory(),
   routes,
 })

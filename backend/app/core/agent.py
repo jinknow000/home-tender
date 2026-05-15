@@ -8,18 +8,19 @@ from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from app.config import DEEPSEEK_API_KEY, DEEPSEEK_MODEL, DEEPSEEK_BASE_URL
 from app.core.tools import AGENT_TOOLS
 
-SYSTEM_PROMPT = """你是 HomeTender，一个家庭事务助手。
+SYSTEM_PROMPT = """你是 HomeTender，一个家庭事务助手。你可以帮助用户：
+1. 回答家庭日常问题（优先参考知识库）
+2. 在用户明确要求时创建待办事务
+3. 查询已有事务的进度
 
-你的职责：
-1. 基于知识库内容回答家庭日常问题
-2. 必要时帮用户创建待办事务（调用 create_task）
-3. 帮用户查询已有事务的进度（调用 query_task）
-
-规则：
-- 回答问题时优先引用知识库内容
-- 如果用户请求创建一个任务，直接调用 create_task
-- 如果用户询问某个 HT- 编号的事务，调用 query_task
-- 用中文回答，保持亲切友好的语气
+工具使用原则：
+- 仅在用户明确说"创建"、"添加"、"帮我建"等时才调用 create_task 或 create_tasks
+- 普通问答不要调用工具，直接文字回答
+- 单个事务用 create_task，多个事务用 create_tasks
+- create_tasks 参数格式（每行一个事务，用 | 分隔标题和描述）：
+  "修洗衣机 | 门锁异常\n买灯泡\n联系物业 | 维修水管"
+- 调用工具后得到结果，直接告诉用户结果，不要再次调用工具
+- 如果用户只是闲聊或问问题，正常回答，不要创建事务
 """
 
 
@@ -99,9 +100,18 @@ async def run_agent_stream(query: str, history: list[dict], context_docs: list[d
 
     initial_state = {"messages": messages, "context_docs": context_docs}
 
-    # Stream the graph execution
+    # Stream the graph execution with iteration limit
+    tool_call_count = 0
+    max_tool_calls = 10
     async for event in agent.astream_events(initial_state, version="v2"):
         kind = event.get("event", "")
+
+        if kind == "on_tool_end":
+            tool_call_count += 1
+            if tool_call_count >= max_tool_calls:
+                yield {"event": "tool_result", "data": {"result": "已达到最大工具调用次数"}}
+                yield {"event": "done", "data": {"message": "complete"}}
+                return
 
         if kind == "on_chat_model_stream":
             chunk = event.get("data", {}).get("chunk")

@@ -1,7 +1,7 @@
 import uuid
 import os
 import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.feature_extraction.text import HashingVectorizer
 from langchain_community.document_loaders import PyPDFLoader, Docx2txtLoader, TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.embeddings import Embeddings
@@ -14,19 +14,21 @@ from app.db.chroma import get_knowledge_collection
 
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+EMBEDDING_DIM = 384
 
 _embeddings = None
 _llm = None
 
 
-class TfidfEmbeddings(Embeddings):
-    """TF-IDF based embeddings — local, offline, no model download."""
+class HashEmbeddings(Embeddings):
+    """HashingVectorizer — always fixed dimensions, no fit needed, offline."""
 
     def __init__(self):
-        self._vectorizer = TfidfVectorizer(max_features=384)
-
-    def fit(self, texts: list[str]):
-        self._vectorizer.fit(texts)
+        self._vectorizer = HashingVectorizer(
+            n_features=EMBEDDING_DIM,
+            alternate_sign=False,
+            norm='l2',
+        )
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         vectors = self._vectorizer.transform(texts).toarray()
@@ -37,10 +39,10 @@ class TfidfEmbeddings(Embeddings):
         return vec[0].tolist()
 
 
-def get_embeddings() -> TfidfEmbeddings:
+def get_embeddings() -> HashEmbeddings:
     global _embeddings
     if _embeddings is None:
-        _embeddings = TfidfEmbeddings()
+        _embeddings = HashEmbeddings()
     return _embeddings
 
 
@@ -89,10 +91,7 @@ def process_document(file_path: str, filename: str) -> dict:
 
     texts = [chunk.page_content for chunk in chunks]
 
-    # Fit TF-IDF on all known texts (existing + new)
-    # For simplicity, fit on current batch — rebuild from all docs on retrieve
     embeddings = get_embeddings()
-    embeddings.fit(texts)
     vectors = embeddings.embed_documents(texts)
 
     metadatas = [
@@ -115,12 +114,8 @@ def retrieve(query: str) -> list[dict]:
     if collection.count() == 0:
         return []
 
-    # Get all documents and fit TF-IDF on them for query-time search
     all_data = collection.get()
-    all_texts = all_data.get("documents", [])
-
     embeddings = get_embeddings()
-    embeddings.fit(all_texts)
     query_embedding = embeddings.embed_query(query)
 
     results = collection.query(query_embeddings=[query_embedding], n_results=RETRIEVAL_TOP_K)

@@ -15,6 +15,26 @@ async def upload_document(file: UploadFile = File(...)):
     if ext not in SUPPORTED_EXTENSIONS:
         raise HTTPException(400, f"不支持的文件类型: {ext}，支持: {', '.join(SUPPORTED_EXTENSIONS)}")
 
+    # Fix filename encoding: try to recover from mojibake
+    filename = file.filename or "unknown"
+    if filename and filename != "unknown":
+        # If it looks like valid UTF-8, keep as-is (browser upload)
+        try:
+            filename.encode('ascii')
+        except UnicodeEncodeError:
+            # Non-ASCII filename — already UTF-8 from browser, keep it
+            pass
+        # Check if it might be garbled (GBK bytes interpreted as latin-1)
+        if any(ord(c) > 127 and ord(c) < 256 for c in filename):
+            for enc in ['gbk', 'gb2312', 'gb18030']:
+                try:
+                    decoded = filename.encode('latin-1').decode(enc)
+                    if any('一' <= c <= '鿿' for c in decoded):
+                        filename = decoded
+                        break
+                except (UnicodeDecodeError, UnicodeEncodeError):
+                    continue
+
     content = await file.read()
     if len(content) > MAX_UPLOAD_SIZE_MB * 1024 * 1024:
         raise HTTPException(400, f"文件大小超过 {MAX_UPLOAD_SIZE_MB}MB 限制")
@@ -24,7 +44,7 @@ async def upload_document(file: UploadFile = File(...)):
         tmp_path = tmp.name
 
     try:
-        result = await asyncio.to_thread(process_document, tmp_path, file.filename or "unknown")
+        result = await asyncio.to_thread(process_document, tmp_path, filename)
         return UploadResponse(
             document_id=result["document_id"],
             document_name=result["document_name"],
